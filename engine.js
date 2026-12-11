@@ -162,12 +162,15 @@ function makeQ(it,ctx,prodEarly,force){
   const pool=Object.values(ALL).filter(x=>x.type===it.type&&x.id!==it.id&&x.en!==it.en&&x.zh!==it.zh);
   const pickDistractors=(fieldName)=>{const mode=fieldName==='en'?'en':'zh';
     const seen=new Set([it[fieldName]]);const cand=[];
-    for(const x of pool){const v=x[fieldName];if(!v||seen.has(v))continue;seen.add(v);cand.push([simScore(it,x,mode)+Math.random()*12,v]);}
+    for(const x of pool){const v=x[fieldName];if(!v||seen.has(v))continue;seen.add(v);cand.push([simScore(it,x,mode)+Math.random()*12,x]);}
     cand.sort((p,q)=>q[0]-p[0]);
     const top=cand.slice(0,Math.max(3,Math.min(10,Math.ceil(cand.length*0.06))));
     const out=shuffle(top).slice(0,3).map(p=>p[1]);
     for(let i=0;out.length<3&&i<cand.length;i++){if(out.indexOf(cand[i][1])<0)out.push(cand[i][1]);}
     return out;};
+  // 選項連同來源項目一起帶出，答完題後每個選項都能顯示另一種語言＋朗讀
+  const mkOpts=(fieldName)=>{const items=shuffle([it,...pickDistractors(fieldName)]);
+    return {opts:items.map(x=>x[fieldName]),optItems:items};};
   let n=stageOf(it.id);if(prodEarly||S.round>1)n+=1;let kind;
   if(ctx==='new')kind=it.type==='w'?['en2zh','zh2en','listen'][Math.floor(Math.random()*3)]:['listen','en2zh'][Math.floor(Math.random()*2)];
   else if(n<=1)kind=Math.random()<0.5?'en2zh':'zh2en';else if(n===2)kind='listen';else kind=it.type==='w'?'type':'build';
@@ -175,11 +178,11 @@ function makeQ(it,ctx,prodEarly,force){
   // 單字句無法排句，改成拼字
   if(kind==='build'&&String(it.en).trim().split(/\s+/).length<2)kind='type';
   const base={id:it.id,kind,item:it};
-  if(kind==='zh2en')return Object.assign(base,{prompt:it.zh,answer:it.en,opts:shuffle([it.en,...pickDistractors('en')]),optEn:true});
-  if(kind==='listen')return Object.assign(base,{answer:it.zh,opts:shuffle([it.zh,...pickDistractors('zh')]),optEn:false,speak:it.en});
+  if(kind==='zh2en')return Object.assign(base,{prompt:it.zh,answer:it.en,optEn:true},mkOpts('en'));
+  if(kind==='listen')return Object.assign(base,{answer:it.zh,optEn:false,speak:it.en},mkOpts('zh'));
   if(kind==='type')return Object.assign(base,{prompt:it.zh,answer:it.en,speak:it.en});
   if(kind==='build'){const words=String(it.en).trim().split(/\s+/);return Object.assign(base,{prompt:it.zh,answer:it.en,words,bank:shuffle(words.map((w,i)=>({w,i}))),speak:it.en});}
-  return Object.assign(base,{prompt:it.en,answer:it.zh,opts:shuffle([it.zh,...pickDistractors('zh')]),optEn:false,speak:it.en});}
+  return Object.assign(base,{prompt:it.en,answer:it.zh,optEn:false,speak:it.en},mkOpts('zh'));}
 
 function runQuiz(label,qs,ctx,onDone,opts){opts=opts||{};let i=0;const results=[];const retry=[];let t0=Date.now();
   const finishQ=(q,ok)=>{const ms=Date.now()-t0;const first=!q.isRetry;
@@ -194,13 +197,14 @@ function runQuiz(label,qs,ctx,onDone,opts){opts=opts||{};let i=0;const results=[
     let body='';
     if(q.kind==='type')body=`<input class="typein" id="ti" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="輸入英文…"><div class="row" style="margin-top:10px"><button class="btn sm ghost" onclick="say('${js(q.speak)}',0.8)">${SPK} 提示：聽發音</button><button class="btn sm" id="chk">確認</button></div>`;
     else if(q.kind==='build')body=`<div class="tiles" id="ans"></div><div class="tiles bank" id="bank" style="margin-top:10px">${q.bank.map((b,k)=>`<button class="tile" data-k="${k}">${esc(b.w)}</button>`).join('')}</div><div class="row" style="margin-top:10px"><button class="btn sm ghost" id="undo">退回一個</button><button class="btn sm" id="chk">確認</button></div>`;
-    else body=`<div class="opts">${q.opts.map((o,k)=>`<button class="opt ${q.optEn?'en':''}" data-k="${k}">${esc(o)}</button>`).join('')}</div>`;
+    else body=`<div class="opts">${q.opts.map((o,k)=>`<button class="opt ${q.optEn?'en':''}" data-k="${k}"><span class="optmain">${esc(o)}</span></button>`).join('')}</div>`;
     h(`${stepbar(label+' '+(i+1)+'/'+n,i/n)}
     <section class="card">${q.isRetry?'<div class="eyebrow coral">錯題重考</div>':''}${head}${body}<div class="feedback" id="fb" style="margin-top:14px"></div></section>
     <div class="dots">${qs.map((x,k)=>`<i class="${k<i?(x.res?'ok':'no'):k===i?'on':''}"></i>`).join('')}</div>`);
     if(q.kind==='listen')setTimeout(()=>say(q.speak,0.85),200);
     const settle=(ok)=>{q.res=ok;finishQ(q,ok);const fb=document.getElementById('fb');fb.className='feedback '+(ok?'ok':'no');
-      fb.innerHTML=`<span>${ok?'正確！+'+(q.isRetry?5:(q.kind==='type'||q.kind==='build'?15:10))+' XP':'答案：'+esc(q.answer)}</span><button class="btn sm" id="next">${i<n-1?'下一題':'完成'}</button>`;
+      fb.innerHTML=`<span>${ok?'正確！+'+(q.isRetry?5:(q.kind==='type'||q.kind==='build'?15:10))+' XP':'答案：'+esc(q.answer)}</span><span class="row" style="gap:8px"><button class="btn sm ghost" id="again">${SPK} 再聽</button><button class="btn sm" id="next">${i<n-1?'下一題':'完成'}</button></span>`;
+      document.getElementById('again').onclick=()=>say(q.item.en,0.85);
       if(q.kind!=='listen')say(q.item.en,0.9);
       document.getElementById('next').onclick=()=>{i++;if(i<n)render();else if(retry.length){qs.push(...retry.splice(0));render();}else onDone(results);};
       document.getElementById('next').focus();};
@@ -209,6 +213,15 @@ function runQuiz(label,qs,ctx,onDone,opts){opts=opts||{};let i=0;const results=[
       bank.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{sfx('tap');b.classList.add('used');picked.push(+b.dataset.k);const t=document.createElement('button');t.className='tile';t.textContent=q.bank[+b.dataset.k].w;t.onclick=()=>{t.remove();picked.splice(picked.indexOf(+b.dataset.k),1);b.classList.remove('used');};ans.appendChild(t);});
       document.getElementById('undo').onclick=()=>{const last=ans.lastElementChild;if(last)last.click();};
       document.getElementById('chk').onclick=()=>{if(ans.dataset.done)return;ans.dataset.done=1;const got=picked.map(k=>q.bank[k].w).join(' ');const ok=norm(got)===norm(q.answer);ans.style.borderColor=ok?'var(--good)':'var(--bad)';ans.style.background=ok?'var(--good-soft)':'var(--bad-soft)';bank.querySelectorAll('.tile').forEach(x=>x.disabled=true);ans.querySelectorAll('.tile').forEach(x=>x.disabled=true);settle(ok);};}
-    else view.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{const ok=q.opts[+b.dataset.k]===q.answer;
-      view.querySelectorAll('.opt').forEach(x=>{x.disabled=true;if(q.opts[+x.dataset.k]===q.answer)x.classList.add('right');});if(!ok)b.classList.add('wrong');settle(ok);}));};
+    else{let locked=false;
+      const itemOf=k=>(q.optItems&&q.optItems[k])||null;
+      const revealOpts=()=>view.querySelectorAll('.opt').forEach(x=>{x.classList.add('locked');const itm=itemOf(+x.dataset.k);
+        if(!itm||x.dataset.rv)return;x.dataset.rv='1';
+        const sub=document.createElement('span');sub.className='optsub';
+        sub.innerHTML=`<i class="optspk">${SPK}</i><em>${esc(q.optEn?itm.zh:itm.en)}</em>`;x.appendChild(sub);});
+      view.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{const itm=itemOf(+b.dataset.k);
+        if(locked){if(itm)say(itm.en,0.85);return;}
+        locked=true;const ok=q.opts[+b.dataset.k]===q.answer;
+        view.querySelectorAll('.opt').forEach(x=>{if(q.opts[+x.dataset.k]===q.answer)x.classList.add('right');});
+        if(!ok)b.classList.add('wrong');revealOpts();settle(ok);}));}};
   render();}
