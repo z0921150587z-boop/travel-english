@@ -93,9 +93,22 @@ p{margin:0}
 .opt.right{border-color:var(--good);background:var(--good-soft)}
 .opt.wrong{border-color:var(--bad);background:var(--bad-soft);animation:shake .3s}
 .opt[disabled]{cursor:default}
+.optmain{display:block}
+.optsub{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px dashed rgba(255,255,255,.14);font-family:var(--body);font-size:14px;font-weight:400;line-height:1.3;color:rgba(255,255,255,.62);animation:optin .22s ease}
+.optsub em{font-style:normal}
+.opt:not(.en) .optsub em{font-family:var(--display);font-weight:500;font-size:15px}
+.optspk{display:inline-flex;flex:0 0 auto;width:15px;height:15px;opacity:.75}
+.optspk svg{width:100%;height:100%}
+.opt.locked{cursor:pointer}
+.opt.locked:hover{border-color:var(--sky)}
+.opt.locked:active{transform:scale(.985)}
+.opt.right .optsub{border-top-color:rgba(255,255,255,.2);color:rgba(255,255,255,.8)}
+@keyframes optin{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
 .feedback{min-height:28px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .feedback.ok{color:var(--good)}.feedback.no{color:var(--bad)}
+.feedback>span:first-child{flex:1 1 auto;min-width:0}
+.feedback .btn{white-space:nowrap;flex:0 0 auto}
 .dots{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
 .dots i{width:9px;height:9px;border-radius:99px;background:rgba(255,255,255,.12)}
 .dots i.on{background:var(--gold)}.dots i.ok{background:var(--good)}.dots i.no{background:var(--bad)}
