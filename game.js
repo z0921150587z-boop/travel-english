@@ -17,7 +17,10 @@ function gamePool(){const ids=new Set(Object.keys(S.srs).filter(id=>ALL[id]));
 function gameWords(n,filter){const seenEn=new Set(),seenZh=new Set();const out=[];
   for(const it of shuffle(gamePool().filter(x=>x.type==='w'&&(!filter||filter(x))))){if(seenEn.has(it.en)||seenZh.has(it.zh))continue;seenEn.add(it.en);seenZh.add(it.zh);out.push(it);if(out.length>=n)break;}
   return out;}
-function gRecord(id,ok,ms){try{logEv(id,ok,'game',ms||1500,'game');}catch(e){}if(!ok&&S.srs[id])S.srs[id].due=todayStr();}
+function gRecord(id,ok,ms){try{logEv(id,ok,'game',ms||1500,'game');}catch(e){}
+  const r=S.srs[id];if(!r)return;r.seen=(r.seen||0)+1;
+  // 遊戲不會推進記憶排程（那由正式複習決定），但答錯要抓回來
+  if(!ok){r.miss=(r.miss||0)+1;r.due=todayStr();if(r.n>1)r.n=1;}}
 function gBar(label,frac){return `<div class="stepbar"><span class="eyebrow">${label}</span><div class="progress"><i style="width:${Math.round(frac*100)}%"></i></div><button class="btn quiet" style="width:auto;padding:4px 8px" onclick="gameScreen()">離開</button></div>`;}
 let GT=null;function gStop(){if(GT){clearInterval(GT);GT=null;}}
 
@@ -110,14 +113,18 @@ function gSpell(){const N=8;const words=gameWords(N,x=>/^[a-z]{3,10}$/i.test(Str
     let letters=ans.split('');let tries=0,hints=0;do{letters=shuffle(letters);}while(letters.join('')===ans&&ans.length>1);
     const picked=[];// indices into letters
     h(`${gBar('拼字方塊 '+(i+1)+'/'+words.length,i/words.length)}
-      <section class="card"><div class="gtop"><span class="gstat"><b>${score}</b> 分</span><button class="btn sm ghost" id="hint">💡 提示</button></div>
+      <section class="card"><div class="gtop"><span class="gstat"><b>${score}</b> 分</span><span class="q">拼出這個字</span></div>
       <div class="qword zhq" style="margin:10px 0 4px">${esc(it.zh)}</div><button class="speak plain" style="margin:0 0 14px" onclick="say('${js(it.en)}',0.85)">${SPK} 聽發音</button>
       <div class="slots" id="slots">${ans.split('').map(()=>'<i></i>').join('')}</div>
       <div class="tiles bank" id="bank" style="margin-top:12px;justify-content:center">${letters.map((ch,k)=>`<button class="tile ltile" data-k="${k}">${esc(ch)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:12px"><button class="btn sm ghost" id="undo">⌫ 退回</button><button class="btn sm ghost" id="clear">清空</button><button class="btn sm ghost" id="hint">💡 提示</button></div>
       <div class="feedback" id="fb" style="margin-top:12px"></div></section>`,'game');
     const slots=document.getElementById('slots'),bank=document.getElementById('bank'),fb=document.getElementById('fb');
     const paint=()=>{[...slots.children].forEach((s,k)=>{const p=picked[k];s.textContent=p==null?'':letters[p];s.classList.toggle('on',p!=null);});
-      bank.querySelectorAll('.ltile').forEach(t=>t.classList.toggle('used',picked.indexOf(+t.dataset.k)>=0));};
+      bank.querySelectorAll('.ltile').forEach(t=>t.classList.toggle('used',picked.indexOf(+t.dataset.k)>=0));
+      const u=document.getElementById('undo'),c=document.getElementById('clear');
+      if(u)u.disabled=!picked.length;if(c)c.disabled=!picked.length;};
+    const back=()=>{if(lockedQ||!picked.length)return;picked.pop();sfx('tap');paint();};
     let lockedQ=false;
     const check=()=>{const got=picked.map(k=>letters[k]).join('');if(got.length<ans.length)return;lockedQ=true;
       if(got===ans){const pts=Math.max(5,20-hints*5-tries*5);score+=pts;solved++;hintsAll+=hints;sfx('ok');slots.classList.add('ok');say(it.en,0.9);fb.className='feedback ok';fb.innerHTML=`<span>正確 +${pts}</span>`;gRecord(it.id,true,0);i++;setTimeout(ask,900);}
@@ -125,7 +132,9 @@ function gSpell(){const N=8;const words=gameWords(N,x=>/^[a-z]{3,10}$/i.test(Str
         if(tries>=2){fb.className='feedback no';fb.innerHTML=`<span>答案：${esc(it.en)}</span>`;gRecord(it.id,false,0);say(it.en,0.9);i++;setTimeout(ask,1500);}
         else{setTimeout(()=>{slots.classList.remove('bad');picked.length=0;paint();lockedQ=false;},480);}}};
     bank.querySelectorAll('.ltile').forEach(t=>t.onclick=()=>{if(lockedQ||picked.indexOf(+t.dataset.k)>=0)return;sfx('tap');picked.push(+t.dataset.k);paint();check();});
-    slots.onclick=()=>{if(lockedQ||!picked.length)return;picked.pop();paint();};
+    slots.onclick=back;
+    document.getElementById('undo').onclick=back;
+    document.getElementById('clear').onclick=()=>{if(lockedQ||!picked.length)return;picked.length=0;sfx('tap');paint();};
     document.getElementById('hint').onclick=()=>{if(lockedQ||hints>=2)return;const pos=picked.length;if(pos>=ans.length)return;
       const need=ans[pos];const k=letters.findIndex((ch,idx)=>ch===need&&picked.indexOf(idx)<0);if(k<0)return;hints++;picked.push(k);sfx('tap');paint();check();
       if(hints>=2)document.getElementById('hint').disabled=true;};
@@ -134,6 +143,18 @@ function gSpell(){const N=8;const words=gameWords(N,x=>/^[a-z]{3,10}$/i.test(Str
   ask();}
 
 function gNeedMore(){h(`<section class="card" style="text-align:center"><h2>再多學一點就能玩</h2><p class="q" style="margin-top:8px">遊戲題目來自你學過的字，先完成第一課再回來。</p><div style="margin-top:14px"><button class="btn" onclick="home()">去上課</button></div></section>`,'game');}
+
+/* 數據頁多一段「遊戲紀錄」，說清楚遊戲算進哪些指標 */
+(function(){const _data=window.dataScreen;if(typeof _data!=='function')return;
+  window.dataScreen=function(){_data.apply(this,arguments);
+    if(document.getElementById('gameStats'))return;
+    const G=gstate();const ge=(Array.isArray(S.ev)?S.ev:[]).filter(e=>e&&e[5]==='game');
+    const acc=ge.length?Math.round(ge.filter(e=>e[2]).length/ge.length*100):null;
+    view.insertAdjacentHTML('beforeend',`<section class="card" id="gameStats"><h2>遊戲紀錄</h2>
+      <div class="grid3" style="margin-top:12px"><div class="mini"><b>${G.plays||0}</b><span>總局數</span></div><div class="mini"><b>${ge.length}</b><span>遊戲答題數</span></div><div class="mini"><b>${acc===null?'—':acc+'%'}</b><span>遊戲正確率</span></div></div>
+      <div class="plan" style="margin-top:14px">${GAMES.map(g=>`<div><span>${g.icon} ${g.name}</span><span>${G.best[g.id]?G.best[g.id]+' 分':'還沒玩過'}</span></div>`).join('')}</div>
+      <div class="adjust" style="margin-top:14px">遊戲答題會計入上面的每日題數、作答速度與弱點排行，答錯的字當天就會被排回複習。「7 天記憶率」只看排程複習，不含遊戲，所以不會被遊戲衝高。遊戲也不會提前推進記憶間隔——那仍然由正式複習決定。</div>
+      </section>`);};})();
 
 /* 首頁多一張「玩遊戲記英文」卡 */
 (function(){const _home=window.home;if(typeof _home!=='function')return;
