@@ -21,6 +21,66 @@ function gRecord(id,ok,ms){try{logEv(id,ok,'game',ms||1500,'game');}catch(e){}
   const r=S.srs[id];if(!r)return;r.seen=(r.seen||0)+1;
   // 遊戲不會推進記憶排程（那由正式複習決定），但答錯要抓回來
   if(!ok){r.miss=(r.miss||0)+1;r.due=todayStr();if(r.n>1)r.n=1;}}
+/* ---- 難度核心：干擾選項要「超像」正確答案 ---- */
+/* 發音相似度：首字母、尾音、長度、母音骨架、共同字母 —— 給聽力題用 */
+function phonSim(a,b){const x=String(a||'').toLowerCase().replace(/[^a-z]/g,''),y=String(b||'').toLowerCase().replace(/[^a-z]/g,'');
+  if(!x||!y)return 0;let s=0;
+  if(x[0]===y[0])s+=30;else if('bpdtgkvfszmn'.indexOf(x[0])>=0&&'bpdtgkvfszmn'.indexOf(y[0])>=0)s+=10;
+  if(x[x.length-1]===y[y.length-1])s+=20;
+  const dl=Math.abs(x.length-y.length);s+= dl===0?28:dl===1?18:dl===2?7:0;
+  const vx=x.replace(/[^aeiou]/g,''),vy=y.replace(/[^aeiou]/g,'');
+  if(vx===vy)s+=26;else if(vx[0]===vy[0])s+=10;
+  if(vx.length===vy.length)s+=12;                       // 音節數接近
+  const set=new Set(y.split(''));let share=0;
+  new Set(x.split('')).forEach(c=>{if(set.has(c))share++;});
+  s+=share*5;
+  if(x.slice(0,2)===y.slice(0,2))s+=14;
+  if(x.slice(-2)===y.slice(-2))s+=12;
+  return s;}
+/* 去標點比對：避免 help / help! 這種「同一個字」同時當答案和干擾 */
+function gKey(s){return String(s||'').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g,'');}
+function gLenBand(s){const n=String(s||'').replace(/[^a-z]/gi,'').length;return n<=3?0:n<=5?1:n<=7?2:3;}
+/* 反異類：若三個干擾在某個特徵上彼此一致、只有答案不同，就是刪去法的破口，換掉一個 */
+function gDeOutlier(it,dis,cand,field){
+  const keys=[x=>groupOf(x.li),x=>fieldOf(x),x=>field==='en'?gLenBand(x.en):cjkLen(x.zh)];
+  for(const key of keys){
+    const a=key(it),d=dis.map(key);
+    if(d.length<3||!d.every(v=>v===d[0])||d[0]===a)continue;
+    const rep=cand.find(p=>key(p[1])===a&&dis.indexOf(p[1])<0);
+    if(rep)dis[Math.floor(Math.random()*3)]=rep[1];}
+  return dis;}
+function gScore(it,x,mode){
+  if(mode==='ear')return phonSim(it.en,x.en)*2.2+simScore(it,x,'en')*0.35;
+  return simScore(it,x,mode);}
+/* 自己挑選項：只從「最像的前 5 名」裡抽 3 個，不像 makeQ 放寬到前 10 */
+function gQ(it,kind){
+  const field=(kind==='zh2en'||kind==='ear')?'en':'zh';
+  const mode=kind==='ear'?'ear':field;
+  const pool=Object.values(ALL).filter(x=>x.type===it.type&&x.id!==it.id&&gKey(x.en)!==gKey(it.en)&&gKey(x.zh)!==gKey(it.zh));
+  const other=field==='en'?'zh':'en';
+  const seenF=new Set([gKey(it[field])]),seenO=new Set([gKey(it[other])]);const cand=[];
+  for(const x of pool){const v=x[field];if(!v)continue;const kf=gKey(v),ko=gKey(x[other]);
+    if(seenF.has(kf)||seenO.has(ko))continue;seenF.add(kf);seenO.add(ko);
+    cand.push([gScore(it,x,mode)+Math.random()*4,x]);}
+  cand.sort((p,q)=>q[0]-p[0]);
+  const top=cand.slice(0,Math.max(3,Math.min(5,cand.length)));
+  const dis=shuffle(top).slice(0,3).map(p=>p[1]);
+  for(let i=0;dis.length<3&&i<cand.length;i++){if(dis.indexOf(cand[i][1])<0)dis.push(cand[i][1]);}
+  const items=shuffle([it,...gDeOutlier(it,dis,cand,field)]);
+  const base={id:it.id,kind:kind==='ear'?'zh2en':kind,item:it,opts:items.map(x=>x[field]),optItems:items,optEn:field==='en',speak:it.en};
+  if(kind==='zh2en')return Object.assign(base,{prompt:it.zh,answer:it.en});
+  if(kind==='ear')return Object.assign(base,{prompt:'',answer:it.en});
+  return Object.assign(base,{prompt:it.en,answer:it.zh});}
+/* 配對題：一回合 6 組全部挑同一個語意群，不能靠主題刪去法 */
+function gCluster(pool,k,used){
+  const avail=pool.filter(x=>!used.has(x.id));if(avail.length<k)return null;
+  const seed=avail[Math.floor(Math.random()*avail.length)];
+  const scored=avail.filter(x=>x.id!==seed.id&&gKey(x.en)!==gKey(seed.en)&&gKey(x.zh)!==gKey(seed.zh))
+    .map(x=>[simScore(seed,x,'zh')+simScore(seed,x,'en')+Math.random()*10,x]).sort((p,q)=>q[0]-p[0]);
+  const out=[seed];const en=new Set([gKey(seed.en)]),zh=new Set([gKey(seed.zh)]);
+  for(const p of scored){const x=p[1];if(en.has(gKey(x.en))||zh.has(gKey(x.zh)))continue;en.add(gKey(x.en));zh.add(gKey(x.zh));out.push(x);if(out.length>=k)break;}
+  return out.length>=k?out:null;}
+
 function gBar(label,frac){return `<div class="stepbar"><span class="eyebrow">${label}</span><div class="progress"><i style="width:${Math.round(frac*100)}%"></i></div><button class="btn quiet" style="width:auto;padding:4px 8px" onclick="gameScreen()">離開</button></div>`;}
 let GT=null;function gStop(){if(GT){clearInterval(GT);GT=null;}}
 
@@ -45,12 +105,16 @@ function gFinish(id,score,xp,lines){gStop();const G=gstate();const g=GAMES.find(
   <button class="btn quiet" onclick="home()">回首頁</button>`,'game');sfx('done');if(best&&prev)confetti();}
 
 /* ---- 1. 閃電配對 ---- */
-function gMatch(){const ROUNDS=3,PAIRS=6;const words=gameWords(ROUNDS*PAIRS);if(words.length<PAIRS){return gNeedMore();}
+function gMatch(){const ROUNDS=3,PAIRS=6;
+  const wp=gamePool().filter(x=>x.type==='w');const used=new Set();const rounds=[];
+  for(let r=0;r<ROUNDS;r++){const c=gCluster(wp,PAIRS,used);if(!c)break;c.forEach(x=>used.add(x.id));rounds.push(c);}
+  if(!rounds.length)return gNeedMore();
+  const NR=rounds.length;
   let round=0,total=0,allMiss=0,t0=0;const stats=[];
-  const play=()=>{currentScreen='game-match';const set=words.slice(round*PAIRS,round*PAIRS+PAIRS);if(set.length<PAIRS){return done();}
+  const play=()=>{currentScreen='game-match';const set=rounds[round];if(!set){return done();}
     const L=shuffle(set.map(w=>({id:w.id,t:w.en,side:'en',w}))),R=shuffle(set.map(w=>({id:w.id,t:w.zh,side:'zh',w})));
     let sel=null,left=PAIRS,miss=0;t0=Date.now();
-    h(`${gBar('閃電配對 '+(round+1)+'/'+ROUNDS,round/ROUNDS)}
+    h(`${gBar('閃電配對 '+(round+1)+'/'+NR,round/NR)}
       <section class="card"><div class="gtop"><span class="q">點一個英文，再點它的中文</span><span class="gclock" id="gclock">0.0s</span></div>
       <div class="mgrid"><div class="mcol">${L.map((x,i)=>`<button class="mtile en" data-side="en" data-id="${esc(x.id)}">${esc(x.t)}</button>`).join('')}</div><div class="mcol">${R.map((x,i)=>`<button class="mtile" data-side="zh" data-id="${esc(x.id)}">${esc(x.t)}</button>`).join('')}</div></div></section>`,'game');
     gStop();GT=setInterval(()=>{const c=document.getElementById('gclock');if(!c){gStop();return;}c.textContent=((Date.now()-t0)/1000).toFixed(1)+'s';},100);
@@ -60,7 +124,7 @@ function gMatch(){const ROUNDS=3,PAIRS=6;const words=gameWords(ROUNDS*PAIRS);if(
       const a=sel;sel=null;a.classList.remove('sel');
       if(a.dataset.id===b.dataset.id){a.classList.add('ok');b.classList.add('ok');sfx('ok');const w=set.find(x=>x.id===a.dataset.id);if(w)say(w.en,0.95);gRecord(a.dataset.id,true,Date.now()-t0);
         setTimeout(()=>{a.classList.add('gone');b.classList.add('gone');},260);left--;
-        if(!left){const sec=(Date.now()-t0)/1000;const pts=Math.max(120,Math.round(620-sec*9-miss*45));total+=pts;allMiss+=miss;stats.push([`第 ${round+1} 回合 · ${sec.toFixed(1)} 秒 · 錯 ${miss} 次`,pts+' 分']);round++;gStop();setTimeout(()=>round<ROUNDS?play():done(),600);}}
+        if(!left){const sec=(Date.now()-t0)/1000;const pts=Math.max(120,Math.round(620-sec*9-miss*45));total+=pts;allMiss+=miss;stats.push([`第 ${round+1} 回合 · ${sec.toFixed(1)} 秒 · 錯 ${miss} 次`,pts+' 分']);round++;gStop();setTimeout(()=>round<NR?play():done(),600);}}
       else{a.classList.add('bad');b.classList.add('bad');sfx('no');miss++;gRecord(a.dataset.id,false,Date.now()-t0);gRecord(b.dataset.id,false,Date.now()-t0);setTimeout(()=>{a.classList.remove('bad');b.classList.remove('bad');},420);}
     }));};
   const done=()=>gFinish('match',total,Math.min(60,Math.round(total/25)),stats);
@@ -74,7 +138,7 @@ function gBlitz(){const pool=gamePool().filter(x=>x.type==='w'||String(x.en).spl
   const paintTop=()=>{const b=document.getElementById('blitzBar'),s=document.getElementById('bscore'),c=document.getElementById('bcombo'),t=document.getElementById('btime');
     if(b)b.style.width=Math.max(0,left/60*100)+'%';if(b)b.style.background=left<=10?'var(--bad)':'';if(s)s.textContent=score;if(t)t.textContent=Math.ceil(left);
     if(c){c.textContent='×'+mult();c.classList.toggle('hot',mult()>1);}};
-  const ask=()=>{currentScreen='game-blitz';const it=nextItem();const kind=Math.random()<0.5?'en2zh':'zh2en';q=makeQ(it,'review',false,kind);asked++;qt=Date.now();
+  const ask=()=>{currentScreen='game-blitz';const it=nextItem();const kind=Math.random()<0.5?'en2zh':'zh2en';q=gQ(it,kind);asked++;qt=Date.now();
     h(`<div class="stepbar"><span class="eyebrow">60 秒搶答</span><div class="progress blitz"><i id="blitzBar" style="width:${left/60*100}%"></i></div><button class="btn quiet" style="width:auto;padding:4px 8px" onclick="gameScreen()">離開</button></div>
       <section class="card"><div class="gtop"><span class="gstat"><b id="bscore">${score}</b> 分</span><span class="gcombo" id="bcombo">×${mult()}</span><span class="gstat"><b id="btime">${Math.ceil(left)}</b> 秒</span></div>
       <div class="qword ${q.optEn?'zhq':''}" style="margin-top:14px;font-size:${q.optEn?26:30}px">${esc(q.prompt)}</div>
@@ -91,7 +155,7 @@ function gBlitz(){const pool=gamePool().filter(x=>x.type==='w'||String(x.en).spl
 /* ---- 3. 聽音辨字 ---- */
 function gEar(){const N=15;const words=gameWords(N);if(words.length<6)return gNeedMore();
   let i=0,lives=3,score=0,ok=0,fast=0,qt=0;
-  const ask=()=>{currentScreen='game-ear';if(i>=words.length||lives<=0)return done();const it=words[i];const q=makeQ(it,'review',false,'zh2en');qt=Date.now();
+  const ask=()=>{currentScreen='game-ear';if(i>=words.length||lives<=0)return done();const it=words[i];const q=gQ(it,'ear');qt=Date.now();
     h(`${gBar('聽音辨字 '+(i+1)+'/'+words.length,i/words.length)}
       <section class="card"><div class="gtop"><span class="gstat"><b>${score}</b> 分</span><span class="lives">${'❤️'.repeat(lives)}${'🖤'.repeat(3-lives)}</span></div>
       <div class="q" style="margin-top:10px">聽一聽，哪一個字？</div><button class="speak gold" style="margin:8px 0 14px;font-size:18px;padding:12px 20px" onclick="say('${js(it.en)}',0.85)">${SPK} 再聽一次</button>
